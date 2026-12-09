@@ -1532,8 +1532,38 @@ bool Host::setSearchPaths() {
     return true;
 }
 
+// Load a script the way SimpleGraphic does. Its entry files start with a
+// `#@` directive. LuaJIT used to skip any first line beginning with `#`;
+// the current one only skips `#!`, so `#@ SimpleGraphic` fails to compile
+// ("unexpected symbol near '#'") and the app exits before opening a window.
+static int loadLuaFile(lua_State* L, const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        lua_pushfstring(L, "cannot open %s: %s", path, std::strerror(errno));
+        return LUA_ERRFILE;
+    }
+    std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    size_t start = 0;
+    if (source.size() >= 3 &&
+        static_cast<unsigned char>(source[0]) == 0xEF &&
+        static_cast<unsigned char>(source[1]) == 0xBB &&
+        static_cast<unsigned char>(source[2]) == 0xBF) {
+        start = 3;
+    }
+    while (start < source.size() && source[start] == '#') {
+        const size_t nl = source.find('\n', start);
+        if (nl == std::string::npos) {
+            start = source.size();
+            break;
+        }
+        start = nl + 1;
+    }
+    const std::string chunkName = std::string("@") + path;
+    return luaL_loadbuffer(L, source.data() + start, source.size() - start, chunkName.c_str());
+}
+
 bool Host::loadLaunchScript() {
-    if (luaL_loadfile(L, "Launch.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+    if (loadLuaFile(L, "Launch.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         std::fprintf(stderr, "Launch.lua failed: %s\n", lua_tostring(L, -1));
         return false;
     }
@@ -2581,7 +2611,7 @@ static int loadModuleImpl(lua_State* L, bool protectedMode) {
         fileName += ".lua";
     }
     int nargs = lua_gettop(L) - 1;
-    if (luaL_loadfile(L, fileName.c_str()) != LUA_OK) {
+    if (loadLuaFile(L, fileName.c_str()) != LUA_OK) {
         if (protectedMode) {
             return 1;
         }
