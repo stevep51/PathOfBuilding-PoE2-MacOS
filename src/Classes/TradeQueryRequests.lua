@@ -12,6 +12,32 @@ local tradeHelpers = require("Classes.TradeHelpers")
 ---@class TradeQueryRequests
 local TradeQueryRequestsClass = newClass("TradeQueryRequests")
 
+-- Turn trade-result mod entries into plain text lines. The trade API may
+-- return either strings or ItemMod-shaped tables, and a description can
+-- contain embedded newlines that have to be separate item lines.
+function TradeQueryRequestsClass:NormalizeModLines(mods)
+	local lines = { }
+	if type(mods) ~= "table" then
+		return lines
+	end
+	for _, mod in ipairs(mods) do
+		local text
+		if type(mod) == "string" then
+			text = mod
+		elseif type(mod) == "table" then
+			text = mod.description
+		end
+		if type(text) == "string" and text ~= "" then
+			for line in text:gmatch("[^\n]+") do
+				if line ~= "" then
+					table.insert(lines, line)
+				end
+			end
+		end
+	end
+	return lines
+end
+
 function TradeQueryRequestsClass:TradeQueryRequests(rateLimiter)
 	self.maxFetchPerSearch = 10
 	self.tradeQuery = tradeQuery
