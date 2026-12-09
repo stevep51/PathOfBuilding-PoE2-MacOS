@@ -133,6 +133,9 @@ git tag v0.16.0-macos.1
 git push origin v0.16.0-macos.1
 ```
 
+Update the **Latest release** line at the top of `README.md` (tag, link, and
+date) in that same change, so the repository front page matches the release.
+
 You can also run it manually from the Actions tab against an existing tag. The
 manual steps below remain available if you prefer to build/upload locally.
 
