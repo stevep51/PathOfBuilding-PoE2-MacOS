@@ -8,6 +8,8 @@ This is a **native macOS (Apple Silicon) port** of [Path of Building Community f
 It keeps the original Lua application and the entire calculation engine **unchanged** — every offence/defence calculation, the passive tree, items, skills and import/export logic are identical to the upstream project. Only the Windows-only SimpleGraphic runtime has been replaced with a native macOS host (SDL3 + LuaJIT + a bitmap font/DDS renderer), so it runs as a real `.app` instead of through Wine/CrossOver or the Windows `.exe`.
 
 ## ⬇️ Download
+**Latest release: [v0.24.0-macos.2](https://github.com/stevep51/PathOfBuilding-PoE2-MacOS/releases/tag/v0.24.0-macos.2)** — December 9, 2026.
+
 **[Download the latest release](https://github.com/stevep51/PathOfBuilding-PoE2-MacOS/releases/latest)** — grab `PathOfBuilding-PoE2-macos-arm64.zip` from the assets, unzip, and move **Path of Building (PoE2).app** to your Applications folder. See [Install](#install) below for the first-launch (Gatekeeper) step.
 
 ## Requirements
@@ -62,7 +64,7 @@ The calculation engine, data, passive tree, skills, items and UI logic are **unc
 - **macOS-native conventions:** keyboard shortcuts use `Cmd` (e.g. `Cmd`+1–7 to switch tabs, `Cmd`+S to save, `` Cmd+` `` for the console), and user data is stored under `~/Library/Application Support/Path of Building (PoE2)/` instead of the Windows path.
 - **Windows runtime removed:** the `.exe`/`.dll` binaries are not shipped. Only the shared Lua sources, fonts (`runtime/SimpleGraphic/Fonts`) and Lua libraries (`runtime/lua`) are retained.
 - **Updates:** there is no in-app auto-updater on macOS. The **Check for Update** button instead opens the [Releases page](https://github.com/stevep51/PathOfBuilding-PoE2-MacOS/releases) so you can download the newest build, and each release ships a SHA-256 checksum to verify the download (see [SECURITY.md](SECURITY.md)). The **About** dialog links to this repository.
-- **Versioning:** releases keep the upstream engine version and add a macOS build counter (e.g. tag `v0.16.0-macos.1`), shown in-app as `Version: 0.16.0` above `macOS Port (build 1)`. See [RELEASE.md](RELEASE.md) for the scheme.
+- **Versioning:** releases keep the upstream engine version and add a macOS build counter (e.g. tag `v0.24.0-macos.2`), shown in-app as `Version: 0.24.0` above `macOS Port (build 2)`. See [RELEASE.md](RELEASE.md) for the scheme.
 
 ## Changelog
 You can find the full version history [here](CHANGELOG.md).
