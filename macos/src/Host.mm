@@ -439,36 +439,55 @@ bool isStackIndexDraw(float tcLeft, float tcTop, float tcRight, float tcBottom) 
         tcBottom == 1.0f;
 }
 
+// UV coords on a stacked atlas are relative to one array slice. Map them into
+// that slice's cell in the flattened grid. A stackIndex < 1 means "no slice".
+void sliceOrigin(const NativeImage* image, float stackIndex, float& originX, float& originY, float& sliceW, float& sliceH) {
+    const int index = std::max(0, static_cast<int>(stackIndex) - 1);
+    const int cols = std::max(1, image->atlasWidth / std::max(1, image->cellWidth));
+    const int col = index % cols;
+    const int row = index / cols;
+    originX = static_cast<float>(col * image->cellWidth);
+    originY = static_cast<float>(row * image->cellHeight);
+    sliceW = static_cast<float>(image->cellWidth);
+    sliceH = static_cast<float>(image->cellHeight);
+}
+
 bool sourceRectForImage(
     NativeImage* image,
     float tcLeft,
     float tcTop,
     float tcRight,
     float tcBottom,
-    SDL_FRect& src
+    SDL_FRect& src,
+    float stackIndex = 0.0f
 ) {
     if (!image || image->atlasWidth <= 0 || image->atlasHeight <= 0) {
         return false;
     }
 
-    if (image->stackedAtlas && isStackIndexDraw(tcLeft, tcTop, tcRight, tcBottom)) {
-        const int index = std::max(0, static_cast<int>(tcLeft) - 1);
-        const int cols = std::max(1, image->atlasWidth / std::max(1, image->cellWidth));
-        const int col = index % cols;
-        const int row = index / cols;
-        src.x = static_cast<float>(col * image->cellWidth);
-        src.y = static_cast<float>(row * image->cellHeight);
-        src.w = static_cast<float>(image->cellWidth);
-        src.h = static_cast<float>(image->cellHeight);
-        return true;
+    if (image->stackedAtlas && stackIndex >= 1.0f) {
+        float originX = 0.0f, originY = 0.0f, sliceW = 0.0f, sliceH = 0.0f;
+        sliceOrigin(image, stackIndex, originX, originY, sliceW, sliceH);
+        src.x = originX + tcLeft * sliceW;
+        src.y = originY + tcTop * sliceH;
+        src.w = (tcRight - tcLeft) * sliceW;
+        src.h = (tcBottom - tcTop) * sliceH;
+    } else if (image->stackedAtlas && isStackIndexDraw(tcLeft, tcTop, tcRight, tcBottom)) {
+        float originX = 0.0f, originY = 0.0f, sliceW = 0.0f, sliceH = 0.0f;
+        sliceOrigin(image, tcLeft, originX, originY, sliceW, sliceH);
+        src.x = originX;
+        src.y = originY;
+        src.w = sliceW;
+        src.h = sliceH;
+        return src.w > 0.0f && src.h > 0.0f;
+    } else {
+        const float atlasW = static_cast<float>(image->atlasWidth);
+        const float atlasH = static_cast<float>(image->atlasHeight);
+        src.x = tcLeft * atlasW;
+        src.y = tcTop * atlasH;
+        src.w = (tcRight - tcLeft) * atlasW;
+        src.h = (tcBottom - tcTop) * atlasH;
     }
-
-    const float atlasW = static_cast<float>(image->atlasWidth);
-    const float atlasH = static_cast<float>(image->atlasHeight);
-    src.x = tcLeft * atlasW;
-    src.y = tcTop * atlasH;
-    src.w = (tcRight - tcLeft) * atlasW;
-    src.h = (tcBottom - tcTop) * atlasH;
     if (src.w < 0.0f) {
         src.x += src.w;
         src.w = -src.w;
@@ -490,6 +509,18 @@ bool isStackIndexQuadDraw(float s1, float t1, float s2, float t2, float s3, floa
         s2 == 0.0f &&
         s3 == 0.0f &&
         s4 == 0.0f;
+}
+
+void mapUvIntoSlice(const NativeImage* image, float stackIndex, float& s, float& t) {
+    float originX = 0.0f, originY = 0.0f, sliceW = 0.0f, sliceH = 0.0f;
+    sliceOrigin(image, stackIndex, originX, originY, sliceW, sliceH);
+    const float atlasW = static_cast<float>(image->atlasWidth);
+    const float atlasH = static_cast<float>(image->atlasHeight);
+    if (atlasW <= 0.0f || atlasH <= 0.0f) {
+        return;
+    }
+    s = (originX + s * sliceW) / atlasW;
+    t = (originY + t * sliceH) / atlasH;
 }
 
 void stackIndexTexCoords(NativeImage* image, float stackIndex, float& s1, float& t1, float& s2, float& t2, float& s3, float& t3, float& s4, float& t4) {
@@ -1992,12 +2023,17 @@ int Host::l_DrawImage(lua_State* L) {
         bool hasSrc = false;
         const int top = lua_gettop(L);
         if (top >= 9 && !lua_isnil(L, 6)) {
-            // Legacy 4-coord call: handle, dx, dy, dw, dh, tcL, tcT, tcR, tcB.
+            // 4 UV coords, optionally followed by a 1-based array-slice index
+            // (PoE 0.5+ padded DDS sheets: handle, dx, dy, dw, dh, u0, v0, u1, v1, stack).
             float tcLeft = static_cast<float>(luaL_optnumber(L, 6, 0.0));
             float tcTop = static_cast<float>(luaL_optnumber(L, 7, 0.0));
             float tcRight = static_cast<float>(luaL_optnumber(L, 8, 1.0));
             float tcBottom = static_cast<float>(luaL_optnumber(L, 9, 1.0));
-            if (sourceRectForImage(image, tcLeft, tcTop, tcRight, tcBottom, src)) {
+            float stackIndex = 0.0f;
+            if (top >= 10 && lua_isnumber(L, 10)) {
+                stackIndex = static_cast<float>(lua_tonumber(L, 10));
+            }
+            if (sourceRectForImage(image, tcLeft, tcTop, tcRight, tcBottom, src, stackIndex)) {
                 hasSrc = true;
             }
         } else if (image->stackedAtlas && top >= 6 && lua_isnumber(L, 6)) {
@@ -2048,7 +2084,14 @@ int Host::l_DrawImageQuad(lua_State* L) {
         float t3 = static_cast<float>(luaL_optnumber(L, 15, 0.0));
         float s4 = static_cast<float>(luaL_optnumber(L, 16, 0.0));
         float t4 = static_cast<float>(luaL_optnumber(L, 17, 0.0));
-        if (image->stackedAtlas && isStackIndexQuadDraw(s1, t1, s2, t2, s3, t3, s4, t4)) {
+        if (image->stackedAtlas && qtop >= 18 && lua_isnumber(L, 18)) {
+            // UV coords are relative to one slice; arg 18 is the 1-based slice index.
+            const float idx = static_cast<float>(lua_tonumber(L, 18));
+            mapUvIntoSlice(image, idx, s1, t1);
+            mapUvIntoSlice(image, idx, s2, t2);
+            mapUvIntoSlice(image, idx, s3, t3);
+            mapUvIntoSlice(image, idx, s4, t4);
+        } else if (image->stackedAtlas && isStackIndexQuadDraw(s1, t1, s2, t2, s3, t3, s4, t4)) {
             stackIndexTexCoords(image, s1, s1, t1, s2, t2, s3, t3, s4, t4);
         }
         vertices[0].tex_coord.x = s1;
