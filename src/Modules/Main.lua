@@ -17,7 +17,7 @@ local m_pi = math.pi
 -- macOS port release counter. This increments for port-specific releases
 -- that share the same upstream engine version (launch.versionNumber).
 -- When bumping, also update CFBundleVersion in macos/Info.plist.in.
-local macPortBuild = 2
+local macPortBuild = 1
 
 LoadModule("GameVersions")
 LoadModule("Modules/Common")

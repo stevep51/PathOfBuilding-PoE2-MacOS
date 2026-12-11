@@ -144,7 +144,7 @@ local function buildSkills(skillSet)
 				-- inactive skill sets don't have a display skill list so we need to make one
 				activeGem = activeSkillGems(group)[activeIdx]
 			end
-			if not activeGem then goto skip_socket_group end
+			if activeGem then
 			local activeId = activeGem.gemData and activeGem.gemData.gameId
 			if activeId then
 				local entry = { id = activeId }
@@ -153,7 +153,7 @@ local function buildSkills(skillSet)
 				local supports = {}
 				for _, gem in ipairs(group.gemList) do
 					if gem ~= activeGem and gem.enabled ~= false and gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.support then
-						local supId = gem.gemData.gameId
+						local supId = gem.gemData and gem.gemData.gameId
 						if supId then
 							local supText = gemAdditionalText(gem, true)
 							if supText then
@@ -172,7 +172,7 @@ local function buildSkills(skillSet)
 			else
 				ConPrintf("[PoE2Export] skipping active gem with no id in group '%s'", tostring(group.label or "?"))
 			end
-			::skip_socket_group::
+			end
 		end
 	end
 	return out
