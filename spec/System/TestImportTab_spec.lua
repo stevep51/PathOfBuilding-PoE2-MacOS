@@ -3,6 +3,21 @@ describe("ImportTab", function()
 		newBuild()
 	end)
 
+	it("downloads a pob.codes build link with a query and fragment", function()
+		local controls = build.importTab.controls
+		controls.importCodeIn:SetText("https://pob.codes/b/Build-ID_01?compareShare=example#skills", true)
+		assert.is_not_nil(build.importTab.importCodeSite)
+
+		local downloadedURL
+		local originalDownloadPage = launch.DownloadPage
+		launch.DownloadPage = function(_, url)
+			downloadedURL = url
+		end
+		controls.importCodeGo.onClick()
+		launch.DownloadPage = originalDownloadPage
+		assert.are.equal("https://api.pob.codes/Build-ID_01/raw", downloadedURL)
+	end)
+
 	it("builds character lists for private Ruthless league names without a Ruthless tree", function()
 		local importTab = build.importTab
 		importTab.lastCharList = {
@@ -44,38 +59,267 @@ describe("ImportTab", function()
 		assert.True(importTab.controls.charSelect.list[1].detail:match("Future Ascendancy") ~= nil)
 	end)
 
-	it("imports ItemMod objects returned by the 3.29 API", function()
-		local uniqueId = "api-3.29-item-mod-regression"
-		build.importTab:ImportItem({
-			inventoryId = "Ring",
-			frameType = 2,
-			name = "Regression Ring",
-			typeLine = "Iron Ring",
-			id = uniqueId,
-			ilvl = 1,
-			implicitMods = {
-				{ description = "Adds 1 to 4 Physical Damage to Attacks" },
-			},
-			explicitMods = {
-				{ description = "+10 to Strength", fractured = true },
-				{ description = "+20 to Dexterity", crafted = true },
-				{ description = "+30 to Intelligence", mutated = true },
-			},
-		}, "Ring 1")
+	it("imports Split Personality alternate class start from character JSON", function()
+		local spec = build.spec
+		local socketNode = spec.nodes[60735]
+		local templarStartPassive = spec.nodes[13855]
+		assert.is_not_nil(socketNode)
+		assert.is_not_nil(templarStartPassive)
+		assert.is_nil(spec.tree.classNameMap.Templar)
+		assert.are.equals(61525, spec.tree.classStartNodeNameMap.Templar)
 
-		local importedItem
-		for _, item in pairs(build.itemsTab.items) do
-			if item.uniqueID == uniqueId then
-				importedItem = item
-				break
-			end
+		local hashes = { socketNode.id, templarStartPassive.id }
+		for _, pathNode in ipairs(socketNode.path or { }) do
+			table.insert(hashes, pathNode.id)
 		end
 
-		assert.is_not_nil(importedItem)
-		assert.are.equals("Adds 1 to 4 Physical Damage to Attacks", importedItem.implicitModLines[1].line)
-		assert.are.equals("+10 to Strength", importedItem.explicitModLines[1].line)
-		assert.True(importedItem.explicitModLines[1].fractured)
-		assert.True(importedItem.explicitModLines[2].crafted)
-		assert.True(importedItem.explicitModLines[3].mutated)
+		build.importTab:ImportPassiveTreeAndJewels({
+			name = "Split Import Test",
+			class = "Witch2",
+			league = "Test",
+			level = 90,
+			jewels = {
+				{
+					id = "split-personality-test",
+					frameType = 3,
+					name = "Split Personality",
+					typeLine = "Ruby",
+					inventoryId = "PassiveJewels",
+					x = 4,
+					ilvl = 84,
+					properties = { },
+					explicitMods = {
+						"Can Allocate Passive Skills from the Templar's starting point",
+					},
+				},
+			},
+			passives = {
+				hashes = hashes,
+				specialisations = { },
+				skill_overrides = { },
+				jewel_data = { },
+				quest_stats = { },
+			},
+		})
+
+		local importedSpec = build.spec
+		local importedJewel = build.itemsTab.items[importedSpec.jewels[socketNode.id]]
+		assert.are.equals("Templar", importedJewel.jewelData.alternateClassStart)
+		assert.are.equals(0, importedSpec.nodes[spec.tree.classStartNodeNameMap.Templar].pathDist)
+		assert.True(importedSpec.nodes[templarStartPassive.id].alloc)
+		assert.True(importedSpec.nodes[templarStartPassive.id].connectedToStart)
+	end)
+
+	it("imports the Runic Ward item property and same-named bases", function()
+		build.importTab:ImportItem({
+			id = "runic-ward-test",
+			frameType = 0,
+			name = "",
+			typeLine = "Runeforged Sentinel Greathelm",
+			inventoryId = "Helm",
+			ilvl = 52,
+			properties = { { name = "[Ward|Runic Ward]", values = { { "180", 0 } } } },
+		})
+
+		local item = build.itemsTab.items[build.itemsTab.slots["Helmet"].selItemId]
+		assert.is_truthy(item.raw:match("Runic Ward: 180"))
+
+		build.importTab:ImportItem({
+			id = "two-stone-ring-test",
+			frameType = 2,
+			name = "Doom Loop",
+			typeLine = "Two-Stone Ring",
+			inventoryId = "Ring",
+			ilvl = 60,
+			implicitMods = { "+14% to Cold and Lightning Resistances" },
+		})
+		local ring = build.itemsTab.items[build.itemsTab.slots["Ring 1"].selItemId]
+		assert.are.equals("Metadata/Items/Rings/FourRing13c", ring.base.id)
+	end)
+end)
+
+describe("ImportTab BuildPlanner export option", function()
+	before_each(function()
+		newBuild()
+	end)
+
+	it("defaults to true and persists false and true XML values", function()
+		local importTab = build.importTab
+		local option = importTab.controls.buildPlannerUseGeneratedItemText
+
+		assert.are.equal("Tree", StripEscapes(importTab.controls.buildPlannerTreeLabel.label))
+		assert.are.equal("Skill", StripEscapes(importTab.controls.buildPlannerSkillLabel.label))
+		assert.are.equal("Item", StripEscapes(importTab.controls.buildPlannerItemLabel.label))
+		assert.are.equal("TOPLEFT", option.anchor.point)
+		assert.are.equal(importTab.controls.buildPlannerSpec, option.anchor.other)
+		assert.is_true(option.labelRight)
+		assert.is_true(option.state)
+		local xml = {}
+		importTab:Save(xml)
+		assert.are.equal("true", xml.attrib.useGeneratedItemText)
+
+		importTab:Load({ attrib = { useGeneratedItemText = "false" } })
+		assert.is_false(option.state)
+		importTab:Load({ attrib = { useGeneratedItemText = "true" } })
+		assert.is_true(option.state)
+		importTab:Load({ attrib = {} })
+		assert.is_true(option.state)
+
+		option.state = false
+		importTab:Save(xml)
+		assert.are.equal("false", xml.attrib.useGeneratedItemText)
+	end)
+
+	it("marks the build modified when toggled", function()
+		local option = build.importTab.controls.buildPlannerUseGeneratedItemText
+		build.modFlag = false
+		option.IsShown = function() return true end
+		option.IsMouseOver = function() return true end
+		option:OnKeyDown("LEFTBUTTON")
+		option:OnKeyUp("LEFTBUTTON")
+
+		assert.is_false(option.state)
+		assert.is_true(build.modFlag)
+	end)
+end)
+
+describe("ImportTab quest reward import", function()
+	before_each(function()
+		newBuild()
+	end)
+
+	local function findQuest(info)
+		for _, quest in ipairs(data.questRewards) do
+			if quest.Info == info then
+				return "quest" .. quest.Description .. quest.Area .. quest.Info, quest
+			end
+		end
+		error("quest reward not found for Info: " .. info)
+	end
+
+	local function importStats(questStats)
+		build.importTab:ImportQuestRewardConfig(questStats)
+		return build.configTab.input
+	end
+
+	it("decomposes 0.5 rolled-up totals across the contributing quests", function()
+		local input = importStats({
+			"+20 to maximum Life",
+			"+60 to [Spirit|Spirit]",
+			"+15% to [Resistances|Cold Resistance]",
+			"+15% to [Resistances|Fire Resistance]",
+			"+15% to [Resistances|Lightning Resistance]",
+		})
+
+		assert.is_true(input[(findQuest("Candlemass"))])
+		assert.is_true(input[(findQuest("King In The Mists"))])
+		assert.is_true(input[(findQuest("Ignagduk"))])
+		assert.is_true(input[(findQuest("Beira"))])
+		assert.is_true(input[(findQuest("Blackjaw"))])
+		assert.is_true(input[(findQuest("Sisters of Garukhan Shrine"))])
+
+		local tasalioVar, tasalio = findQuest("Tasalio's Test")
+		assert.are.equals(tasalio.Options[2], input[tasalioVar])
+		local ngamahuVar, ngamahu = findQuest("Ngamahu's Test")
+		assert.are.equals(ngamahu.Options[2], input[ngamahuVar])
+		local tawhoaVar, tawhoa = findQuest("Tawhoa's Test")
+		assert.are.equals(tawhoa.Options[2], input[tawhoaVar])
+
+		assert.is_false(input[(findQuest("Lythara"))])
+	end)
+
+	it("sums duplicate 0.4 per-line Spirit rewards the same as the 0.5 summed total", function()
+		local input = importStats({
+			"+30 to [Spirit|Spirit]",
+			"+30 to [Spirit|Spirit]",
+			"+40 to [Spirit|Spirit]",
+		})
+		assert.is_true(input[(findQuest("King In The Mists"))])
+		assert.is_true(input[(findQuest("Ignagduk"))])
+		assert.is_true(input[(findQuest("Lythara"))])
+	end)
+
+	it("ticks exactly one of the interchangeable +30 Spirit quests when only one is claimed", function()
+		local input = importStats({ "+30 to [Spirit|Spirit]" })
+		local king = input[(findQuest("King In The Mists"))]
+		local ignagduk = input[(findQuest("Ignagduk"))]
+		assert.is_false(input[(findQuest("Lythara"))])
+		assert.are.equals(1, (king and 1 or 0) + (ignagduk and 1 or 0))
+	end)
+
+	it("disambiguates Spirit total 70 to one +30 plus Lythara, not 30+30", function()
+		local input = importStats({ "+70 to [Spirit|Spirit]" })
+		assert.is_true(input[(findQuest("Lythara"))])
+		local king = input[(findQuest("King In The Mists"))]
+		local ignagduk = input[(findQuest("Ignagduk"))]
+		assert.are.equals(1, (king and 1 or 0) + (ignagduk and 1 or 0))
+	end)
+
+	it("disambiguates Spirit total 40 to Lythara alone, not a +30", function()
+		local input = importStats({ "+40 to [Spirit|Spirit]" })
+		assert.is_true(input[(findQuest("Lythara"))])
+		assert.is_false(input[(findQuest("King In The Mists"))])
+		assert.is_false(input[(findQuest("Ignagduk"))])
+	end)
+
+	it("selects the correct multi-line option and leaves unclaimed option quests at None", function()
+		local medallionVar, medallion = findQuest("Medallion")
+		local input = importStats({
+			"30% increased [Charm] Effect Duration",
+			"+1 [Charm] Slot",
+		})
+		assert.are.equals(medallion.Options[2], input[medallionVar])
+		assert.are.equals("None", input[(findQuest("Seven Pillars"))])
+		assert.is_false(input[(findQuest("Beira"))])
+	end)
+
+	it("credits Tribal Medicine's Kaom option, not Seven Pillars which shares the stat at 15%", function()
+		local tribalVar, tribal = findQuest("Tribal Medicine")
+		local input = importStats({ "30% increased Global [Armour], [Evasion] and [EnergyShield|Energy Shield]" })
+		assert.are.equals(tribal.Options[1], input[tribalVar])
+		assert.are.equals("None", input[(findQuest("Seven Pillars"))])
+	end)
+
+	it("selects Tribal Medicine's Rakiata multi-stat option", function()
+		local tribalVar, tribal = findQuest("Tribal Medicine")
+		local input = importStats({
+			"+15% of [Armour|Armour] also applies to [ElementalDamage|Elemental Damage]",
+			"Gain [Deflect|Deflection Rating] equal to 12% of [Evasion|Evasion Rating]",
+			"12% [FasterESRechargeStart|faster start of Energy Shield Recharge]",
+		})
+		assert.are.equals(tribal.Options[2], input[tribalVar])
+	end)
+
+	it("decomposes Global Armour, Evasion and Energy Shield shared by Tribal Medicine (30%) and Seven Pillars (15%)", function()
+		local tribalVar, tribal = findQuest("Tribal Medicine")
+		local sevenVar, seven = findQuest("Seven Pillars")
+		local input = importStats({ "45% increased Global [Armour], [Evasion] and [EnergyShield|Energy Shield]" })
+		assert.are.equals(tribal.Options[1], input[tribalVar])
+		assert.are.equals(seven.Options[3], input[sevenVar])
+	end)
+
+	it("imports Boss's Faces Broken without affecting quest reward matching", function()
+		local sevenVar, seven = findQuest("Seven Pillars")
+		local input = importStats({
+			"+20 to maximum Life",
+			"5% increased maximum Life",
+			"5% increased maximum Mana",
+			"+100 to [Spirit|Spirit]",
+			"30% increased [Charm] Effect Duration",
+			"+5% to [Resistances|Fire Resistance]",
+			"+15% to [Resistances|Cold Resistance]",
+			"+15% to [Resistances|Lightning Resistance]",
+			"30% increased Life Recovery from [Flask|Flasks]",
+			"45% increased Global [Armour], [Evasion] and [EnergyShield|Energy Shield]",
+			"25% increased [StunThreshold|Stun Threshold]",
+			"+1 [Charm] Slot",
+			"58 [BrokenFace|Broken Boss Faces]",
+		})
+
+		assert.is_nil(input.configBossFaceBroken)
+		assert.are.equals(58, build.configTab.placeholder.configBossFaceBroken)
+		assert.are.equals(seven.Options[3], input[sevenVar])
+		runCallback("OnFrame")
+		assert.is_false(build.configTab.varControls.configBossFaceBroken.shown())
 	end)
 end)

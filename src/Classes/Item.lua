@@ -469,6 +469,21 @@ end
 ---@field rarity ItemRarity Defaults to unique, if not given in item string or constructor.
 
 local getRangedModList
+local function getAffixLimitChange(line)
+	local change, affixType = line:match("([+-]%d+) (%a+) modifiers? allowed")
+	if affixType == "prefix" or affixType == "suffix" then
+		return affixType, tonumber(change)
+	end
+end
+
+local function addAffixLimitChange(self, line)
+	local affixType, change = getAffixLimitChange(line)
+	local list = affixType == "prefix" and self.prefixes or affixType == "suffix" and self.suffixes
+	if list then
+		list.limit = (list.limit or 0) + change
+	end
+end
+
 -- Parse raw item data and extract item name, base type, quality, and modifiers
 function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 	self.raw = raw
@@ -482,6 +497,8 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 	self.runicItem = nil
 	self.quality = nil
 	self.canBeAnointed = nil
+	self.fractured = nil
+	self.canHaveCatalyst = nil
 	self.rawLines = { }
 	-- Find non-blank lines and trim whitespace
 	for line in raw:gmatch("%s*([^\n]*%S)") do
@@ -672,6 +689,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 	local flaskBuffLines
 	local charmBuffLines
 	local deferJewelRadiusIndexAssignment
+	local hasSerializedCraftedAffixes
 	local gameModeStage = "FINDIMPLICIT"
 	local foundExplicit, foundImplicit
 	local linePrefix = ""
@@ -730,9 +748,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 				local backupAffixList = { }
 				for modId, modData in pairs(self.affixes) do
 					-- these can produce false positives, and only ever exist on the monk glove base
-					if modId:match("^HandWraps") and not self.name:match("Fists of Stone") then
-						goto skip_handwraps
-					end
+					if not (modId:match("^HandWraps") and not self.name:match("Fists of Stone")) then
 					if modData.affix == modName then
 						if self:GetModSpawnWeight(modData) > 0 then
 							if modData.type == "Prefix" then
@@ -749,7 +765,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 							end
 						end
 					end
-					::skip_handwraps::
+					end
 				end
 				if #self.pendingAffixList == 0 and #backupAffixList > 0 then
 					self.pendingAffixList = backupAffixList
@@ -919,6 +935,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 				elseif specName == "Implicit" then
 					self.implicit = true
 				elseif specName == "Prefix" or specName == "Suffix" then
+					hasSerializedCraftedAffixes = true
 					local affixes = specName == "Prefix" and self.prefixes or self.suffixes
 					local fractured = specVal:match("^{fractured}") and true
 					specVal = specVal:gsub("^{fractured}", "")
@@ -1261,12 +1278,10 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 					"([%a%s]*) modifier magnitudes are doubled" }
 				if lineLower == "implicit modifiers cannot be changed" then
 					self.implicitsCannotBeChanged = true
-				elseif lineLower:match(" prefix modifiers? allowed") then
-					self.prefixes.limit = (self.prefixes.limit or 0) + (tonumber(lineLower:match("%+(%d+) prefix modifiers? allowed")) or 0) - (tonumber(lineLower:match("%-(%d+) prefix modifiers? allowed")) or 0)
-				elseif lineLower:match(" suffix modifiers? allowed") then
-					self.suffixes.limit = (self.suffixes.limit or 0) + (tonumber(lineLower:match("%+(%d+) suffix modifiers? allowed")) or 0) - (tonumber(lineLower:match("%-(%d+) suffix modifiers? allowed")) or 0)
 				elseif lineLower == "this item can be anointed by cassia" or lineLower == "raven-touched" then
 					self.canBeAnointed = true
+				elseif lineLower == "catalysts can be applied to this item" then
+					self.canHaveCatalyst = true
 				elseif (lineLower == "can have 1 additional instilled modifier" or lineLower == "can have an additional instilled modifier") then
 					self.canHaveTwoEnchants = true
 				elseif lineLower == "can have 2 additional instilled modifiers" then
@@ -1276,6 +1291,9 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 					self.canHaveTwoEnchants = true
 					self.canHaveThreeEnchants = true
 					self.canHaveFourEnchants = true
+				end
+				if not modLine.rune then
+					addAffixLimitChange(self, lineLower)
 				end
 				modLine.socketedAugmentTypeOverride = lineLower:match("^this item gains bonuses from socketed items as though it was a? ?(.+)$")
 				modLine.socketedSoulCoreType = lineLower:match("^this item gains bonuses from socketed soul cores as though it was also a? ?(.+)$")
@@ -1676,9 +1694,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 		-- apply mod magnitude boost to matching mods
 		if #self.modMagnitudeMods > 0 then
 			for _, modMagnitudeMod in ipairs(self.modMagnitudeMods) do
-				if self:UsesVersionedOrGroupedVariants() and not self:CheckModLineVariant(modMagnitudeMod.sourceLine) then
-					goto skip_magnitude_mod
-				end
+				if not (self:UsesVersionedOrGroupedVariants() and not self:CheckModLineVariant(modMagnitudeMod.sourceLine)) then
 				local modLists
 				if modMagnitudeMod.modType then
 					modLists = { self[modMagnitudeMod.modType .. "ModLines"] }
@@ -1688,9 +1704,7 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 				for _, mods in ipairs(modLists) do
 					for _, mod in ipairs(mods or {}) do
 						-- avoid scaling variant lines which are not active
-						if self:GetModLineVariantCount(mod) == 0 or mod.unscalable then
-							goto skip_magnitude_line
-						end
+						if not (self:GetModLineVariantCount(mod) == 0 or mod.unscalable) then
 						-- Modifiers that grant skills are not affected by modifier magnitude.
 						local grantsSkill = false
 						for _, parsedMod in ipairs(mod.modList) do
@@ -1739,10 +1753,10 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 								mod.extra = extra
 							end
 						end
-						::skip_magnitude_line::
+						end
 					end
 				end
-				::skip_magnitude_mod::
+				end
 			end
 		end
 	end
@@ -1776,6 +1790,13 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 		self.requirements.level = self.requirements.level or self.requirements.naturalLevel
 		self.requirements.level = m_max(self.requirements.level, self.requirements.naturalLevel, self.requirements.runeLevel)
 	end
+	-- Count rune capacity after named and inferred runes have been resolved.
+	for _, modLine in ipairs(self.runeModLines) do
+		if not modLine.disabled and not modLine.bonded and self:CheckModLineVariant(modLine) then
+			addAffixLimitChange(self, modLine.line:lower())
+		end
+	end
+	local trimmedAffixes, needsRecraft
 	self.affixLimit = 0
 	if self.crafted then
 		if not self.affixes then
@@ -1800,7 +1821,13 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 		end
 		if self.crafted then
 			for _, list in ipairs({self.prefixes,self.suffixes}) do
-				for i = 1, (list.limit or (self.affixLimit / 2)) do
+				local limit = list.limit or (self.affixLimit / 2)
+				for i = #list, limit + 1, -1 do
+					needsRecraft = needsRecraft or list[i].modId ~= "None"
+					list[i] = nil
+					trimmedAffixes = true
+				end
+				for i = 1, limit do
 					if not list[i] then
 						list[i] = { modId = "None" }
 					elseif list[i].modId ~= "None" and not self.affixes[list[i].modId] then
@@ -1826,12 +1853,20 @@ function ItemClass:ParseRaw(raw, rarity, highQuality, forcedBaseId)
 			self:NormaliseQuality()
 		end
 	end
+	-- Advanced copies can infer more affixes than the controls support. Keep their imported lines.
+	if hasSerializedCraftedAffixes and needsRecraft then
+		-- Craft reparses the rebuilt item. Each retry has fewer selected affixes.
+		return self:Craft()
+	end
 	self:BuildModList()
 	if deferJewelRadiusIndexAssignment then
 		self.jewelRadiusIndex = self.jewelData.radiusIndex
 	end
 	if self.jewelData and self.jewelData.timeLostJewelRadiusOverride then
 		self.jewelRadiusIndex = self.jewelData.timeLostJewelRadiusOverride
+	end
+	if hasSerializedCraftedAffixes and trimmedAffixes then
+		self.raw = self:BuildRaw()
 	end
 end
 
@@ -2102,8 +2137,8 @@ function ItemClass:BuildRaw()
 		end
 		for index = 1, #self.baseList do
 			local baseTypeId = self.baseTypeIds and self.baseTypeIds[index]
-			local baseEntry = baseTypeId and data.itemBases[baseTypeId]
-			if #(baseEntry and data.itemBasesByName[baseEntry.name] or { }) > 1 then
+			local baseName = data.itemBases[baseTypeId] and data.itemBases[baseTypeId].name
+			if #(data.itemBasesByName[baseName] or { }) > 1 then
 				t_insert(rawLines, "Base Type Id: " .. index .. "=" .. baseTypeId)
 			end
 		end
@@ -2352,11 +2387,13 @@ end
 
 -- Rebuild explicit modifiers using the item's affixes
 function ItemClass:Craft()
-	-- Save off any custom mods so they can be re-added at the end
 	local savedMods = {}
+	local disabledCapacityLines = { }
 	for _, mod in ipairs(self.explicitModLines) do
 		if mod.custom then
 			t_insert(savedMods, mod)
+		elseif mod.disabled and getAffixLimitChange(mod.line:lower()) then
+			disabledCapacityLines[mod.line] = true
 		end
 	end
 
@@ -2406,6 +2443,9 @@ function ItemClass:Craft()
 		end
 	end
 
+	for _, mod in ipairs(self.explicitModLines) do
+		mod.disabled = disabledCapacityLines[mod.line]
+	end
 	-- Restore the custom mods
 	for _, mod in ipairs(savedMods) do
 		t_insert(self.explicitModLines, mod)
@@ -2940,10 +2980,14 @@ function ItemClass:BuildModList()
 		end
 	end
 	self.grantedSkills = { }
+	local skillVariants = { }
+	for _, variant in ipairs(baseList:List(nil, "ExtraSkillVariant")) do
+		skillVariants[variant.skillId] = variant.variantId
+	end
 	for _, skill in ipairs(baseList:List(nil, "ExtraSkill")) do
 		if skill.name ~= "Unknown" then
 			t_insert(self.grantedSkills, {
-				skillId = skill.skillId,
+				skillId = skillVariants[skill.skillId] or skill.skillId,
 				level = skill.level,
 				noSupports = skill.noSupports,
 				noReservation = self.base and self.base.grantedSkillsHaveNoReservation or nil,
