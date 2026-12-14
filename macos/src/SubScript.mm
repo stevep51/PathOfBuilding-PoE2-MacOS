@@ -295,7 +295,25 @@ struct SubScriptWorker {
         parseList(L, subList, subScriptSub);
         lua_gc(L, LUA_GCRESTART, -1);
 
-        if (luaL_loadstring(L, script.c_str()) != LUA_OK) {
+        // SimpleGraphic marks scripts with a leading `#@` line. Current LuaJIT
+        // only skips `#!`, so strip those header lines before compiling.
+        std::string scriptBody = script;
+        size_t start = 0;
+        if (scriptBody.size() >= 3 &&
+            static_cast<unsigned char>(scriptBody[0]) == 0xEF &&
+            static_cast<unsigned char>(scriptBody[1]) == 0xBB &&
+            static_cast<unsigned char>(scriptBody[2]) == 0xBF) {
+            start = 3;
+        }
+        while (start < scriptBody.size() && scriptBody[start] == '#') {
+            const size_t nl = scriptBody.find('\n', start);
+            if (nl == std::string::npos) {
+                start = scriptBody.size();
+                break;
+            }
+            start = nl + 1;
+        }
+        if (luaL_loadstring(L, scriptBody.c_str() + start) != LUA_OK) {
             std::fprintf(stderr, "SubScript load error: %s\n", lua_tostring(L, -1));
             lua_close(L);
             L = nullptr;
