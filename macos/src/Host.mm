@@ -789,9 +789,10 @@ std::string applicationSupportPath() {
     }
 }
 
-std::vector<unsigned char> rawDeflate(const std::string& input) {
+std::vector<unsigned char> rawDeflate(const std::string& input, bool isGzip = false) {
     z_stream stream{};
-    if (deflateInit(&stream, Z_BEST_COMPRESSION) != Z_OK) {
+    // windowBits + 16 writes a gzip header instead of a zlib one (matches SimpleGraphic).
+    if (deflateInit2(&stream, Z_BEST_COMPRESSION, Z_DEFLATED, MAX_WBITS + (isGzip ? 16 : 0), 8, Z_DEFAULT_STRATEGY) != Z_OK) {
         return {};
     }
     stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
@@ -815,7 +816,8 @@ std::vector<unsigned char> rawInflate(const std::string& input) {
     z_stream stream{};
     stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
     stream.avail_in = static_cast<uInt>(input.size());
-    if (inflateInit(&stream) != Z_OK) {
+    // windowBits + 32 auto-detects zlib or gzip headers (matches SimpleGraphic).
+    if (inflateInit2(&stream, MAX_WBITS + 32) != Z_OK) {
         return {};
     }
     size_t outSz = input.size() * 4;
@@ -2582,7 +2584,8 @@ int Host::l_SpawnProcess(lua_State* L) {
 int Host::l_Deflate(lua_State* L) {
     size_t inputLen = 0;
     const char* input = lua_tolstring(L, 1, &inputLen);
-    auto data = rawDeflate(input ? std::string(input, inputLen) : std::string());
+    const bool isGzip = lua_gettop(L) >= 2 && lua_toboolean(L, 2);
+    auto data = rawDeflate(input ? std::string(input, inputLen) : std::string(), isGzip);
     if (data.empty() && inputLen > 0) {
         lua_pushnil(L);
         lua_pushliteral(L, "Deflate failed");
